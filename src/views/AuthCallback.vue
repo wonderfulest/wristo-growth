@@ -39,19 +39,25 @@ onMounted(async () => {
     loading.value = false
     return
   }
+  let expectedToken = userStore.token
   try {
     const res: ApiResponse<SsoTokenResponseData> = await fetchSsoToken({
       code,
       clientId,
       redirectUri
     })
+    if (userStore.token !== expectedToken) return
     if (res.code !== 0 || !res.data?.accessToken) throw new Error(res.msg || t('登录失败', 'Sign-in failed'))
-    userStore.token = res.data.accessToken
+    expectedToken = res.data.accessToken
+    userStore.$reset()
+    userStore.token = expectedToken
     const userRes = await getUserInfo()
+    if (userStore.token !== expectedToken) return
     if (userRes.code !== 0 || !userRes.data) throw new Error(userRes.msg || t('获取用户信息失败', 'Unable to load account details'))
     userStore.setUserInfo(userRes.data)
     await router.replace('/')
   } catch (e: any) {
+    if (userStore.token !== expectedToken) return
     userStore.$reset()
     error.value = e?.msg || e?.message || t('登录失败', 'Sign-in failed')
     redirectToSsoLogin('growth', 0, 'retry')

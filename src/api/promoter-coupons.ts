@@ -4,7 +4,6 @@ import type { PromoterCoupon } from '@/types/coupon'
 
 export interface PromoterCouponPageQuery {
   couponCodeLike?: string
-  promoterId?: number
   status?: number | null
   pageNum?: number
   pageSize?: number
@@ -25,26 +24,19 @@ export interface PromoterCouponCreateDTO {
   discountType: string
   discountValue: number
   commissionRate: number
-  maxUse?: number | 10000
+  maxUse?: number | null
   status?: number | null
   expireAt?: string | null
 }
 
-// 与后端 PromoterCouponUpdateDTO 对齐，用于限制更新时可提交的字段
+// The promoter editor cannot set settlement rates or provider-managed counters.
 export interface PromoterCouponUpdateDTO {
   id: number
-  couponCode?: string
-  promoterId?: number
-  campaignId?: number | null
   description?: string | null
-  discountType?: string
-  discountValue?: number
-  paddleDiscountId?: string | null
-  commissionRate?: number
-  maxUse?: number | 10000
-  usedCount?: number | null
+  maxUse?: number
   status?: number | null
   expireAt?: string | null
+  clearExpireAt?: boolean
 }
 
 export const enablePromoterCoupon = (id: number): Promise<ApiResponse<PromoterCoupon>> => {

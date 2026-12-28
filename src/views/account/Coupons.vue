@@ -26,7 +26,9 @@
         <el-table-column prop="description" :label="t('说明', 'Description')" min-width="180" />
         <el-table-column prop="discountType" :label="t('类型', 'Type')" width="100" />
         <el-table-column prop="discountValue" :label="t('折扣', 'Discount')" width="100" />
-        <el-table-column prop="commissionRate" :label="t('佣金', 'Commission')" width="110" />
+        <el-table-column prop="commissionRate" :label="t('佣金', 'Commission')" width="110">
+          <template #default="{ row }">{{ row.commissionRate }}%</template>
+        </el-table-column>
         <el-table-column :label="t('使用次数', 'Usage')" width="140">
           <template #default="scope">
             <span>{{ scope.row.usedCount || 0 }} / {{ scope.row.maxUse || '-' }}</span>
@@ -49,12 +51,14 @@
               v-if="scope.row.status === 0"
               type="primary"
               link
+              :loading="statusChanges.has(scope.row.id)"
               @click="handleEnable(scope.row)"
             >{{ t('启用', 'Enable') }}</el-button>
             <el-button
               v-else
               type="warning"
               link
+              :loading="statusChanges.has(scope.row.id)"
               @click="handleDisable(scope.row)"
             >{{ t('停用', 'Disable') }}</el-button>
           </template>
@@ -77,6 +81,7 @@
             <el-button :aria-label="`${t('编辑', 'Edit')} ${row.couponCode}`" @click="openEdit(row)">{{ t('编辑', 'Edit') }}</el-button>
             <el-button :type="row.status === 1 ? 'warning' : 'primary'" plain
               :aria-label="`${row.status === 1 ? t('停用', 'Disable') : t('启用', 'Enable')} ${row.couponCode}`"
+              :loading="statusChanges.has(row.id)"
               @click="row.status === 1 ? handleDisable(row) : handleEnable(row)">
               {{ row.status === 1 ? t('停用', 'Disable') : t('启用', 'Enable') }}
             </el-button>
@@ -116,7 +121,7 @@
       <el-dialog v-model="editDialogVisible" :title="isCreateMode ? t('新建优惠码', 'New promo code') : t('编辑优惠码', 'Edit promo code')" :width="compact ? 'calc(100% - 24px)' : '800px'" class="coupon-dialog" align-center>
         <el-form label-width="90px" :label-position="compact ? 'top' : 'right'" @submit.prevent="submitEdit">
           <el-form-item :label="t('优惠码', 'Code')" required>
-            <el-input v-model="editForm.couponCode" :aria-label="t('推广优惠码', 'Promo code')" :placeholder="t('输入或生成优惠码', 'Enter or generate code')" :disabled="!isCreateMode" />
+            <el-input v-model="editForm.couponCode" maxlength="32" :aria-label="t('推广优惠码', 'Promo code')" :placeholder="t('输入或生成优惠码', 'Enter or generate code')" :disabled="!isCreateMode" />
             <div v-if="isCreateMode" class="code-generator">
               <label for="coupon-length">{{ t('优惠码长度', 'Code length') }}</label>
               <el-input-number id="coupon-length" v-model="generateLength" :min="4" :max="16" :step="1" controls-position="right" />
@@ -124,7 +129,7 @@
             </div>
           </el-form-item>
           <el-form-item :label="t('说明', 'Description')">
-            <el-input v-model="editForm.description" type="textarea" rows="2" />
+            <el-input v-model="editForm.description" type="textarea" rows="2" maxlength="32" />
           </el-form-item>
           <el-form-item :label="t('类型', 'Type')">
             <el-select v-model="editForm.discountType" :placeholder="t('折扣类型', 'Discount type')" disabled style="width: 100%">
@@ -147,13 +152,12 @@
             <el-date-picker v-else
               v-model="editForm.expireAt"
               type="datetime"
-              value-format="YYYY-MM-DD HH:mm:ss"
               :placeholder="t('选择到期时间', 'Select expire time')"
               style="width: 100%"
             />
           </el-form-item>
           <el-form-item :label="t('状态', 'Status')">
-            <el-select v-model="(editForm as any).status" :placeholder="t('选择状态', 'Select status')" style="width: 100%">
+            <el-select v-model="editForm.status" :placeholder="t('选择状态', 'Select status')" style="width: 100%">
               <el-option :label="t('已启用', 'Enabled')" :value="1" />
               <el-option :label="t('已停用', 'Disabled')" :value="0" />
             </el-select>
@@ -162,7 +166,7 @@
         <template #footer>
           <span class="dialog-footer">
             <el-button @click="editDialogVisible = false">{{ t('取消', 'Cancel') }}</el-button>
-            <el-button type="primary" @click="submitEdit">{{ t('保存', 'Save') }}</el-button>
+            <el-button type="primary" :loading="saving" :disabled="generateLoading" @click="submitEdit">{{ t('保存', 'Save') }}</el-button>
           </span>
         </template>
       </el-dialog>
@@ -196,12 +200,25 @@ const detailRow = ref<PromoterCoupon | null>(null)
 
 const editDialogVisible = ref(false)
 const isCreateMode = ref(false)
-const editForm = ref<Partial<PromoterCouponCreateDTO & { id?: number }>>({})
+type CouponDraft = Omit<PromoterCouponCreateDTO, 'expireAt'> & { expireAt: Date | null }
+const newDraft = (): CouponDraft => ({
+  couponCode: '', description: '', discountType: 'PERCENT', discountValue: 10, commissionRate: 30,
+  maxUse: 10000, status: 1, expireAt: null
+})
+const editForm = ref<CouponDraft>(newDraft())
+const saving = ref(false)
+const statusChanges = ref(new Set<number>())
+let editRevision = 0
+let original: PromoterCoupon | undefined
 const mobileExpiry = computed({
-  get: () => editForm.value.expireAt?.replace(' ', 'T') ?? '',
+  get: () => {
+    const date = editForm.value.expireAt
+    if (!date) return ''
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    return local.toISOString().slice(0, 19)
+  },
   set: (value: string) => {
-    const date = value.replace('T', ' ')
-    editForm.value.expireAt = date ? (date.length === 16 ? date + ':00' : date) : null
+    editForm.value.expireAt = value ? new Date(value) : null
   }
 })
 const loading = ref(false)
@@ -237,37 +254,52 @@ const loadCoupons = async () => {
 }
 
 const submitEdit = async () => {
+  if (!editDialogVisible.value || saving.value || generateLoading.value) return
+  const revision = editRevision
+  const { couponCode, expireAt, maxUse, status, description } = editForm.value
+  const creating = isCreateMode.value
+  if (creating && !/^[a-zA-Z0-9]{1,32}$/.test(couponCode.trim())) {
+    ElMessage.warning(t('优惠码应为 1 至 32 位字母或数字', 'Use 1–32 letters or digits for the code'))
+    return
+  }
   try {
-    if (isCreateMode.value) {
-      const payload: PromoterCouponCreateDTO = {
-        couponCode: editForm.value.couponCode || '',
-        description: editForm.value.description || '',
-        discountType: 'PERCENT',
-        discountValue: 10,
-        commissionRate: 30,
-        campaignId: (editForm.value as any).campaignId ?? null,
-        maxUse: (editForm.value as any).maxUse ?? null,
-        status: (editForm.value as any).status ?? 1,
-        expireAt: (editForm.value as any).expireAt ?? null
-      }
-      await createPromoterCoupon(payload)
-      ElMessage.success(t('已创建', 'Created'))
+    saving.value = true
+    const expiry = expireAt?.toISOString()
+    if (creating) {
+      await createPromoterCoupon({
+        ...newDraft(), couponCode: couponCode.trim(), description: description?.trim() || '',
+        maxUse, status, expireAt: expiry
+      })
     } else {
-      if (!editForm.value.id) return
-      const dto: PromoterCouponUpdateDTO = {
-        id: editForm.value.id,
-        description: editForm.value.description || undefined,
-        maxUse: (editForm.value as any).maxUse ?? undefined,
-        status: typeof (editForm.value as any).status === 'number' ? (editForm.value as any).status : undefined,
-        expireAt: (editForm.value as any).expireAt || undefined
+      if (!original) return
+      const dto: PromoterCouponUpdateDTO = { id: original.id }
+      const text = description?.trim() || ''
+      if (text !== (original.description || '').trim()) dto.description = text
+      if (maxUse !== (original.maxUse ?? null)) {
+        if (maxUse == null) {
+          ElMessage.warning(t('请填写使用上限', 'Enter the maximum number of uses'))
+          return
+        }
+        dto.maxUse = maxUse
+      }
+      if (status !== original.status) dto.status = status
+      if (expiry && Date.parse(expiry) !== Date.parse(original.expireAt || '')) dto.expireAt = expiry
+      if (!expiry && original.expireAt) dto.clearExpireAt = true
+      if (Object.keys(dto).length === 1) {
+        editDialogVisible.value = false
+        return
       }
       await updatePromoterCoupon(dto)
-      ElMessage.success(t('已保存', 'Saved'))
     }
-    editDialogVisible.value = false
-    loadCoupons()
-  } catch (e) {
-    // 错误提示由 axios 拦截器统一处理
+    if (revision === editRevision) {
+      ElMessage.success(creating ? t('已创建', 'Created') : t('已保存', 'Saved'))
+      editDialogVisible.value = false
+    }
+    await loadCoupons()
+  } catch {
+    // Business and connection errors are reported by the Axios interceptor.
+  } finally {
+    if (revision === editRevision) saving.value = false
   }
 }
 
@@ -292,68 +324,69 @@ const openDetail = (row: PromoterCoupon) => {
   detailDialogVisible.value = true
 }
 
-const openEdit = (row: PromoterCoupon) => {
-  isCreateMode.value = false
-  editForm.value = { ...(row as any) }
+const openEditor = (row?: PromoterCoupon) => {
+  editRevision++
+  saving.value = false
+  generateLoading.value = false
+  original = row ? { ...row } : undefined
+  isCreateMode.value = !row
+  editForm.value = row ? {
+    couponCode: row.couponCode,
+    description: row.description ?? '',
+    discountType: row.discountType,
+    discountValue: row.discountValue,
+    commissionRate: row.commissionRate,
+    maxUse: row.maxUse ?? null,
+    status: row.status,
+    expireAt: row.expireAt ? new Date(row.expireAt) : null
+  } : newDraft()
   editDialogVisible.value = true
 }
 
-const openCreate = () => {
-  isCreateMode.value = true
-  editForm.value = {
-    couponCode: '',
-    description: '',
-    discountType: 'PERCENT',
-    discountValue: 10,
-    commissionRate: 30,
-    maxUse: 10000,
-    status: 1,
-    expireAt: null
-  }
-  editDialogVisible.value = true
-}
+const openEdit = (row: PromoterCoupon) => openEditor(row)
+const openCreate = () => openEditor()
 
 const handleGenerateCode = async () => {
+  if (!isCreateMode.value || generateLoading.value || saving.value) return
+  const revision = editRevision
+  const current = editForm.value.couponCode
   const len = generateLength.value || 8
-  if (len < 4 || len > 16) {
+  if (!Number.isInteger(len) || len < 4 || len > 16) {
     ElMessage.warning(t('优惠码长度须为 4 至 16 位', 'Code length must be 4-16'))
     return
   }
-  const finalLen = len
   try {
     generateLoading.value = true
-    const res = await generatePromoterCouponCode(finalLen)
+    const res = await generatePromoterCouponCode(len)
+    if (revision !== editRevision || !editDialogVisible.value || editForm.value.couponCode !== current) return
     if (res.code === 0 && typeof res.data === 'string') {
       editForm.value.couponCode = res.data
     } else {
       ElMessage.error(res.msg || t('生成优惠码失败', 'Failed to generate code'))
     }
-  } catch (e) {
-    ElMessage.error(t('生成优惠码失败', 'Failed to generate code'))
+  } catch {
+    // Axios handles errors.
   } finally {
-    generateLoading.value = false
+    if (revision === editRevision) generateLoading.value = false
   }
 }
 
-const handleEnable = async (row: PromoterCoupon) => {
+const changeStatus = async (row: PromoterCoupon, enable: boolean) => {
+  if (statusChanges.value.has(row.id)) return
+  statusChanges.value.add(row.id)
   try {
-    await enablePromoterCoupon(row.id)
-    ElMessage.success(t('已启用', 'Enabled'))
-    loadCoupons()
-  } catch (e) {
-    // 错误提示由 axios 拦截器统一处理
+    await (enable ? enablePromoterCoupon(row.id) : disablePromoterCoupon(row.id))
+    ElMessage.success(enable ? t('已启用', 'Enabled') : t('已停用', 'Disabled'))
+    await loadCoupons()
+  } catch {
+    // Axios handles errors.
+  } finally {
+    statusChanges.value.delete(row.id)
   }
 }
 
-const handleDisable = async (row: PromoterCoupon) => {
-  try {
-    await disablePromoterCoupon(row.id)
-    ElMessage.success(t('已停用', 'Disabled'))
-    loadCoupons()
-  } catch (e) {
-    // 错误提示由 axios 拦截器统一处理
-  }
-}
+const handleEnable = (row: PromoterCoupon) => changeStatus(row, true)
+const handleDisable = (row: PromoterCoupon) => changeStatus(row, false)
 
 onMounted(() => {
   loadCoupons()

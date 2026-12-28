@@ -59,8 +59,7 @@ const defaultAvatar = 'https://cdn.wristo.io/test/avatar/561aae25-41bd-47ab-974e
 const userAvatar = computed(() => userStore.userInfo?.avatar || defaultAvatar)
 const displayName = computed(() => userStore.userInfo?.nickname || userStore.userInfo?.username || 'Wristo')
 const handleLogout = async () => {
-  await userStore.logout()
-  redirectToSsoLogin('growth')
+  if (await userStore.logout()) redirectToSsoLogin('growth')
 }
 const hasMerchantRole = computed(() => {
   const roles: any[] = (userStore.userInfo && Array.isArray((userStore.userInfo as any).roles)) ? (userStore.userInfo as any).roles : []

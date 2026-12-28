@@ -20,7 +20,7 @@ instance.interceptors.request.use(config => {
   const userStore = useUserStore()
   config.headers['Accept-Language'] = locale.value
   const token = userStore.token
-  if (token) {
+  if (token && config.url !== '/public/sso/token') {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
@@ -33,9 +33,17 @@ function recoverSession() {
   redirectToSsoLogin('growth', 1000, 'retry')
 }
 
+// Ignore responses from an earlier login, including business errors returned with HTTP 200.
+function outdated(config?: { url?: string; headers?: { Authorization?: unknown } }) {
+  if (!config || config.url === '/public/sso/token') return false
+  const token = useUserStore().token
+  return config.headers?.Authorization !== (token ? `Bearer ${token}` : undefined)
+}
+
 // 响应拦截器
 instance.interceptors.response.use(
   async (response) => {
+    if (outdated(response.config)) throw new axios.CanceledError('Session changed')
     if (response.config.responseType === 'blob') {
       if (response.data.type === 'image/png') return response.data
       const details = await response.data.text()
@@ -58,6 +66,7 @@ instance.interceptors.response.use(
     }
   },
   error => {
+    if (axios.isCancel(error) || outdated(error.config)) return Promise.reject(error)
     const status = error.response?.status
     if (status === 403 && error.response?.data?.code === 'PROMOTION_ACCESS_REQUIRED') {
       ElMessage.warning(t('推广资格尚未确认。刚登录请稍后重试；旧会话可重新登录。', 'Promotion access is not available yet. Retry after signing in, or renew an older session.'))

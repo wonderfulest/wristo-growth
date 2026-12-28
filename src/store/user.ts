@@ -9,15 +9,15 @@ export const useUserStore = defineStore('user', {
   }),
   actions: {
     async logout() {
+      const token = this.token
       try {
         await logoutApi()
-      } catch (e) {
-        // 可选：错误处理
-        console.error('logout error', e)
+      } catch {
+        // Still clear this login if the server cannot be reached.
       }
-      this.token = ''
-      this.userInfo = null
-      // 路由跳转请在组件中处理
+      if (this.token !== token) return false
+      this.$reset()
+      return true
     },
     setUserInfo(userInfo: UserInfo) {
       this.userInfo = userInfo
